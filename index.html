@@ -735,21 +735,32 @@
       </div>
 
       <div class="field">
-        <label for="apiKeyInput">실시간 자유 AI 대화 — Gemini API 키 (선택)</label>
-        <input id="apiKeyInput" type="password" placeholder="AIza... (무료 키 입력 시 어떤 주제든 자연스러운 AI 대화)" />
-        <div class="hint">
-          무료 내장 대화는 정해진 상황극/패턴 중심이라 한계가 있어요.<br/>
-          Google AI Studio에서 무료 Gemini API 키를 발급해 넣으면 진짜 사람처럼 문맥을 기억하며 양방향 대화가 됩니다. (키는 이 브라우저에만 저장)
+        <label for="providerSelect">AI 엔진 선택</label>
+        <select id="providerSelect">
+          <option value="gemini" selected>Google Gemini (추천 · 무료 등급 있음)</option>
+          <option value="openai">OpenAI ChatGPT (별도 유료 API 키)</option>
+          <option value="claude">Anthropic Claude (별도 유료 API 키)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="apiKeyInput">API 키 입력 (선택 · 이 기기 브라우저에만 저장)</label>
+        <input id="apiKeyInput" type="password" placeholder="Gemini: AIza... / OpenAI: sk-... / Claude: sk-ant-..." />
+        <div class="hint" id="apiHint">
+          Google AI Studio(aistudio.google.com/apikey)에서 무료 Gemini API 키를 발급해 넣으면 어떤 주제든 자연스러운 4개 국어 자유 대화가 됩니다.
         </div>
       </div>
 
       <div class="field">
-        <label for="modelSelect">Gemini 모델</label>
-        <select id="modelSelect">
-          <option value="gemini-2.0-flash">gemini-2.0-flash (빠름)</option>
-          <option value="gemini-2.5-flash">gemini-2.5-flash (자연스러움)</option>
-        </select>
+        <label for="modelSelect">모델 선택</label>
+        <select id="modelSelect"></select>
       </div>
+
+      <div style="display:flex;gap:8px;margin-bottom:12px;">
+        <button class="close-btn" id="testApiBtn" type="button" style="flex:1;padding:10px;">🔌 연결 테스트</button>
+        <button class="close-btn" id="clearKeyBtn" type="button" style="padding:10px;">키 지우기</button>
+      </div>
+      <div id="testResult" style="font-size:12px;line-height:1.4;color:#9eb3d1;margin-bottom:12px;min-height:16px;"></div>
 
       <button class="primary-btn" id="saveSettingsBtn">저장하기</button>
     </div>
@@ -948,9 +959,32 @@
     let motionMode = localStorage.getItem('nadia_motion') || 'soft';
     let rate = parseFloat(localStorage.getItem('nadia_rate') || '0.98');
     let autoListen = localStorage.getItem('nadia_auto') !== '0';
-    let apiKey = localStorage.getItem('nadia_gemini_key') || '';
-    let model = localStorage.getItem('nadia_gemini_model') || 'gemini-2.0-flash';
+    let provider = localStorage.getItem('nadia_provider') || 'gemini';
+    let apiKeys = JSON.parse(localStorage.getItem('nadia_api_keys') || '{}');
+    // Backwards compatibility with v1/v2 Gemini key
+    const legacyKey = localStorage.getItem('nadia_gemini_key') || '';
+    if (legacyKey && !apiKeys.gemini) apiKeys.gemini = legacyKey;
+    const PROVIDER_MODELS = {
+      gemini: [
+        { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash (똑똑함 · 추천)' },
+        { id: 'gemini-2.0-flash', name: 'gemini-2.0-flash (빠름)' }
+      ],
+      openai: [
+        { id: 'gpt-4o-mini', name: 'gpt-4o-mini (저렴·빠름 · 추천)' },
+        { id: 'gpt-4o', name: 'gpt-4o (고품질)' }
+      ],
+      claude: [
+        { id: 'claude-3-5-haiku-latest', name: 'claude-3.5-haiku (빠름 · 추천)' },
+        { id: 'claude-3-5-sonnet-latest', name: 'claude-3.5-sonnet (고품질)' }
+      ]
+    };
+    const PROVIDER_LABELS = { gemini: 'Gemini', openai: 'ChatGPT', claude: 'Claude' };
+    let model = localStorage.getItem('nadia_model') || PROVIDER_MODELS[provider][0].id;
     let preferredVoices = JSON.parse(localStorage.getItem('nadia_voices') || '{}');
+
+    function currentApiKey() {
+      return (apiKeys[provider] || '').trim();
+    }
 
     let topic = 'free';
     let scenarioStep = 0;
@@ -1042,8 +1076,8 @@
     }
 
     function updateModeUI() {
-      if (apiKey.trim()) {
-        modePill.textContent = '실시간 자유 AI';
+      if (currentApiKey()) {
+        modePill.textContent = `${PROVIDER_LABELS[provider]} AI 연결됨`;
         modePill.classList.add('ai');
       } else {
         modePill.textContent = '무료 내장 대화';
@@ -1248,32 +1282,96 @@
       if (shouldSpeak) speakText(main, code, allowAutoNext);
     }
 
-    async function callGemini(userText) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+    function buildSystemPrompt() {
       const topicHint = topic === 'free' ? 'natural free conversation' : `roleplay scenario: ${topic}`;
-      const sysPrompt = `You are Nadia, a warm, natural, genuinely conversational multilingual language tutor on a live video call.
+      return `You are Nadia, a warm, natural, genuinely conversational multilingual language tutor on a live video call.
 The user speaks Korean and is practicing ${LANG_META[lang].label} in a ${topicHint}.
-Reply naturally like a real human partner (1-2 short spoken sentences, react to what they actually said, and keep the conversation going with a natural follow-up question when appropriate).
+Reply naturally like a real human partner (1-2 short spoken sentences, react to what they actually said, and ask a gentle natural follow-up question when appropriate).
 Return STRICT JSON ONLY with keys:
 "en": English reply,
 "ko": Korean translation/meaning,
 "ja": Natural Japanese reply,
 "zh": Natural Simplified Chinese reply,
 "tip": Optional very short coaching note in Korean (empty string if none).`;
+    }
 
+    function parseJsonPack(raw) {
+      const cleaned = String(raw || '').replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      const m = cleaned.match(/\{[\s\S]*\}/);
+      return JSON.parse(m ? m[0] : cleaned);
+    }
+
+    async function callAI(userText, override = null) {
+      const p = override?.provider || provider;
+      const key = (override?.key ?? currentApiKey()).trim();
+      const mdl = override?.model || model;
+      const sysPrompt = buildSystemPrompt();
       const recent = history.slice(-8).map(m => `${m.role === 'user' ? 'User' : 'Nadia'}: ${m.text}`).join('\n');
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: `${sysPrompt}\n\nConversation so far:\n${recent}\nUser (${LANG_META[lang].label}): ${userText}` }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.78 }
-        })
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      return JSON.parse(raw.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim());
+      const userPayload = `Conversation so far:\n${recent}\nUser (${LANG_META[lang].label}): ${userText}`;
+
+      if (p === 'gemini') {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: `${sysPrompt}\n\n${userPayload}` }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.78 }
+          })
+        });
+        if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+        const data = await res.json();
+        return parseJsonPack(data?.candidates?.[0]?.content?.parts?.[0]?.text);
+      }
+
+      if (p === 'openai') {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
+          body: JSON.stringify({
+            model: mdl,
+            response_format: { type: 'json_object' },
+            temperature: 0.78,
+            messages: [
+              { role: 'system', content: sysPrompt },
+              { role: 'user', content: userPayload }
+            ]
+          })
+        });
+        if (!res.ok) throw new Error(`OpenAI HTTP ${res.status}`);
+        const data = await res.json();
+        return parseJsonPack(data?.choices?.[0]?.message?.content);
+      }
+
+      if (p === 'claude') {
+        const res = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': key,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true'
+          },
+          body: JSON.stringify({
+            model: mdl,
+            max_tokens: 420,
+            system: sysPrompt,
+            messages: [{ role: 'user', content: userPayload }]
+          })
+        });
+        if (!res.ok) throw new Error(`Claude HTTP ${res.status}`);
+        const data = await res.json();
+        return parseJsonPack(data?.content?.[0]?.text);
+      }
+      throw new Error('지원하지 않는 AI 엔진');
+    }
+
+    function friendlyApiError(err) {
+      const s = String(err?.message || '');
+      if (/401|403/.test(s)) return 'API 키가 올바르지 않거나 권한이 없어요 (키 다시 확인)';
+      if (/429/.test(s)) return '요청 한도 초과 — 잠시 뒤 다시 시도하거나 모델 변경해 보세요';
+      if (/404/.test(s)) return '선택한 모델을 찾을 수 없어요 — 다른 모델로 바꿔 보세요';
+      return `연결 오류(${s}) — 내장 대화로 이어 갑니다`;
     }
 
     function pickBuiltinReply(text) {
@@ -1299,18 +1397,18 @@ Return STRICT JSON ONLY with keys:
       appendUserBubble(text, lang);
       history.push({ role: 'user', text });
 
-      if (apiKey.trim()) {
+      if (currentApiKey()) {
         isThinking = true;
         setStatus('thinking');
         try {
-          const pack = await callGemini(text);
+          const pack = await callAI(text);
           isThinking = false;
           history.push({ role: 'nadia', text: pack[lang] || pack.en || '' });
           appendNadiaBubble(pack, lang, true, true);
           return;
         } catch (err) {
           isThinking = false;
-          showToast('API 오류 — 내장 대화로 이어 갈게요');
+          showToast(friendlyApiError(err));
         }
       }
 
@@ -1430,12 +1528,65 @@ Return STRICT JSON ONLY with keys:
 
     // Settings modal
     const settingsOverlay = document.getElementById('settingsOverlay');
+    const providerSelect = document.getElementById('providerSelect');
+    const modelSelect = document.getElementById('modelSelect');
+    const apiKeyInput = document.getElementById('apiKeyInput');
+    const apiHint = document.getElementById('apiHint');
+    const testResult = document.getElementById('testResult');
+
+    function populateModelSelect(p) {
+      const list = PROVIDER_MODELS[p] || PROVIDER_MODELS.gemini;
+      modelSelect.innerHTML = '';
+      list.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.name;
+        if (m.id === model) opt.selected = true;
+        modelSelect.appendChild(opt);
+      });
+      if (!list.some(m => m.id === modelSelect.value)) modelSelect.value = list[0].id;
+      apiKeyInput.value = apiKeys[p] || '';
+      if (p === 'gemini') apiHint.textContent = 'Google AI Studio(aistudio.google.com/apikey)에서 무료 키 발급 → 브라우저에만 저장됩니다.';
+      else if (p === 'openai') apiHint.textContent = 'OpenAI Platform(platform.openai.com)에서 발급한 API 키가 필요하며 별도 유료 과금됩니다.';
+      else apiHint.textContent = 'Anthropic Console(console.anthropic.com) API 키가 필요하며 별도 유료 과금됩니다.';
+      testResult.textContent = '';
+    }
+
+    providerSelect.addEventListener('change', () => populateModelSelect(providerSelect.value));
+
+    document.getElementById('testApiBtn').addEventListener('click', async () => {
+      const p = providerSelect.value;
+      const k = apiKeyInput.value.trim();
+      const mdl = modelSelect.value;
+      if (!k) { testResult.style.color = '#fbbf24'; testResult.textContent = '먼저 API 키를 입력해 주세요.'; return; }
+      testResult.style.color = '#9eb3d1';
+      testResult.textContent = `${PROVIDER_LABELS[p]} 연결 테스트 중…`;
+      try {
+        const pack = await callAI('Hello! Say a quick greeting.', { provider: p, key: k, model: mdl });
+        testResult.style.color = '#4ade80';
+        testResult.textContent = `✅ 연결 성공! 응답: "${(pack.ko || pack.en || '').slice(0, 40)}"`;
+      } catch (err) {
+        testResult.style.color = '#fb7185';
+        testResult.textContent = `❌ ${friendlyApiError(err)}`;
+      }
+    });
+
+    document.getElementById('clearKeyBtn').addEventListener('click', () => {
+      apiKeyInput.value = '';
+      apiKeys[providerSelect.value] = '';
+      localStorage.setItem('nadia_api_keys', JSON.stringify(apiKeys));
+      if (providerSelect.value === 'gemini') localStorage.removeItem('nadia_gemini_key');
+      testResult.style.color = '#9eb3d1';
+      testResult.textContent = '저장된 키를 지웠어요.';
+      updateModeUI();
+    });
+
     document.getElementById('settingsBtn').addEventListener('click', () => {
       document.getElementById('styleSelect').value = styleMode;
       document.getElementById('motionSelect').value = motionMode;
       document.getElementById('rateSelect').value = String(rate);
-      document.getElementById('apiKeyInput').value = apiKey;
-      document.getElementById('modelSelect').value = model;
+      providerSelect.value = provider;
+      populateModelSelect(provider);
       populateVoiceSelect();
       settingsOverlay.classList.add('open');
     });
@@ -1446,8 +1597,9 @@ Return STRICT JSON ONLY with keys:
       applyStyle(document.getElementById('styleSelect').value);
       applyMotion(document.getElementById('motionSelect').value);
       rate = parseFloat(document.getElementById('rateSelect').value);
-      apiKey = document.getElementById('apiKeyInput').value.trim();
-      model = document.getElementById('modelSelect').value;
+      provider = providerSelect.value;
+      model = modelSelect.value;
+      apiKeys[provider] = apiKeyInput.value.trim();
       const pv = document.getElementById('voiceSelect').value;
       if (pv) preferredVoices[lang] = pv;
       else delete preferredVoices[lang];
@@ -1455,12 +1607,13 @@ Return STRICT JSON ONLY with keys:
       localStorage.setItem('nadia_style', styleMode);
       localStorage.setItem('nadia_motion', motionMode);
       localStorage.setItem('nadia_rate', String(rate));
-      localStorage.setItem('nadia_gemini_key', apiKey);
-      localStorage.setItem('nadia_gemini_model', model);
+      localStorage.setItem('nadia_provider', provider);
+      localStorage.setItem('nadia_model', model);
+      localStorage.setItem('nadia_api_keys', JSON.stringify(apiKeys));
       localStorage.setItem('nadia_voices', JSON.stringify(preferredVoices));
       updateModeUI();
       settingsOverlay.classList.remove('open');
-      showToast(apiKey ? '저장 완료 · 실시간 자유 AI 모드!' : '설정 저장 완료');
+      showToast(currentApiKey() ? `${PROVIDER_LABELS[provider]} AI 연결 저장 완료!` : '설정 저장 완료');
     });
 
     // Init
