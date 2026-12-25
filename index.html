@@ -769,10 +769,21 @@
       </div>
 
       <div class="field">
-        <label for="simliKeyInput">Simli 실시간 영상 아바타 API 키 (매달 50분 무료)</label>
-        <input id="simliKeyInput" type="password" placeholder="Simli 대시보드 API 키 (선택 · 입력 시 진짜 WebRTC 립싱크 영상)" />
+        <label for="simliRelayInput">Simli 중계 서버 URL (Cloudflare Workers · 권장)</label>
+        <input id="simliRelayInput" type="url" placeholder="https://nadia-simli-relay.xxxx.workers.dev" />
+        <div class="hint">브라우저 CORS 차단 없이 진짜 Simli WebRTC 영상을 여는 무료 중계 주소입니다. 여기에 주소를 넣으면 API 키를 브라우저에 두지 않아도 됩니다.</div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <button class="close-btn" id="testSimliBtn" type="button" style="flex:1;padding:9px;">🎥 Simli 연결 테스트</button>
+      </div>
+      <div id="simliTestResult" style="font-size:12px;line-height:1.4;color:#9eb3d1;margin-bottom:12px;min-height:16px;"></div>
+
+      <div class="field">
+        <label for="simliKeyInput">Simli API 키 (중계 서버 없이 직접 쓸 때만 · 선택)</label>
+        <input id="simliKeyInput" type="password" placeholder="Cloudflare Secret에 넣으셨으면 비워 두세요" />
         <div class="hint">
-          <a href="https://app.simli.com" target="_blank" style="color:#7dd3fc;">app.simli.com</a> 가입 후 API 키를 넣으면 <b>📞 실시간 통화</b> 시 정지 사진 대신 <b>실시간 립싱크 AI 영상</b>으로 바뀝니다. (이 브라우저에만 저장)
+          <a href="https://app.simli.com" target="_blank" style="color:#7dd3fc;">app.simli.com</a> 무료 가입(월 50분) → 대시보드 API 키
         </div>
       </div>
 
@@ -1071,6 +1082,7 @@
     let voiceMode = localStorage.getItem('nadia_voice_mode') || 'gemini-tts';
     let geminiVoice = localStorage.getItem('nadia_gemini_voice') || 'Kore';
     let liveModel = localStorage.getItem('nadia_live_model') || 'gemini-live-1';
+    let simliRelayUrl = localStorage.getItem('nadia_simli_relay') || '';
     let simliKey = localStorage.getItem('nadia_simli_key') || '';
     let simliFaceId = localStorage.getItem('nadia_simli_face') || '14c60d62-6ebf-424d-b626-1f4f91c33b04';
     let simliWs = null;
@@ -1798,28 +1810,50 @@ Return STRICT JSON ONLY with keys:
       });
     }
 
+    async function fetchSimliSession(relayUrl, key, faceId) {
+      const cleanRelay = (relayUrl || '').trim().replace(/\/+$/, '');
+      if (cleanRelay) {
+        const res = await fetch(`${cleanRelay}/session`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(key ? { 'x-simli-api-key': key } : {})
+          },
+          body: JSON.stringify({ faceId })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || `중계 서버 HTTP ${res.status}`);
+        return json;
+      }
+      if (!key) throw new Error('Simli 중계 서버 URL 또는 API 키가 필요합니다');
+      const headers = { 'x-simli-api-key': key };
+      const [tokenRes, iceRes] = await Promise.all([
+        fetch('https://api.simli.ai/compose/token', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            faceId,
+            handleSilence: true,
+            maxSessionLength: 600,
+            maxIdleTime: 180
+          })
+        }),
+        fetch('https://api.simli.ai/compose/ice', { headers })
+      ]);
+      if (!tokenRes.ok) throw new Error(`Simli token HTTP ${tokenRes.status}`);
+      const { session_token } = await tokenRes.json();
+      const iceServers = iceRes.ok ? await iceRes.json() : [{ urls: ['stun:stun.l.google.com:19302'] }];
+      return { session_token, iceServers };
+    }
+
     async function startSimli() {
       const key = simliKey.trim();
-      if (!key) return false;
+      const relay = simliRelayUrl.trim();
+      if (!relay && !key) return false;
       const faceId = (simliFaceId || '14c60d62-6ebf-424d-b626-1f4f91c33b04').trim();
+      statusText.textContent = 'Simli 영상 연결 중…';
       try {
-        const headers = { 'x-simli-api-key': key };
-        const [tokenRes, iceRes] = await Promise.all([
-          fetch('https://api.simli.ai/compose/token', {
-            method: 'POST',
-            headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              faceId,
-              handleSilence: true,
-              maxSessionLength: 600,
-              maxIdleTime: 180
-            })
-          }),
-          fetch('https://api.simli.ai/compose/ice', { headers })
-        ]);
-        if (!tokenRes.ok) throw new Error(`Simli token HTTP ${tokenRes.status}`);
-        const { session_token } = await tokenRes.json();
-        const iceServers = iceRes.ok ? await iceRes.json() : [{ urls: ['stun:stun.l.google.com:19302'] }];
+        const { session_token, iceServers } = await fetchSimliSession(relay, key, faceId);
 
         const ws = new WebSocket(`wss://api.simli.ai/compose/webrtc/p2p?session_token=${encodeURIComponent(session_token)}&enableSFU=true`);
         simliWs = ws;
@@ -1935,7 +1969,7 @@ Return STRICT JSON ONLY with keys:
       liveWs = new WebSocket(wsUrl);
 
       liveWs.onopen = async () => {
-        if (simliKey.trim()) {
+        if (simliRelayUrl.trim() || simliKey.trim()) {
           startSimli();
         }
         const setup = {
@@ -2151,12 +2185,31 @@ The user currently selected ${LANG_META[lang].label} for practice, so reply natu
       updateModeUI();
     });
 
+    document.getElementById('testSimliBtn').addEventListener('click', async () => {
+      const relay = document.getElementById('simliRelayInput').value.trim().replace(/\/+$/, '');
+      const k = document.getElementById('simliKeyInput').value.trim();
+      const face = document.getElementById('simliFaceInput').value.trim() || '14c60d62-6ebf-424d-b626-1f4f91c33b04';
+      const out = document.getElementById('simliTestResult');
+      out.style.color = '#9eb3d1';
+      out.textContent = 'Simli 세션 토큰 요청 테스트 중…';
+      try {
+        const sess = await fetchSimliSession(relay, k, face);
+        out.style.color = '#4ade80';
+        out.textContent = `✅ 연결 성공! (토큰 발급 완료 · ICE 서버 ${sess.iceServers?.length || 0}개)`;
+      } catch (err) {
+        out.style.color = '#fb7185';
+        out.textContent = `❌ 연결 실패: ${err.message}`;
+      }
+    });
+
     document.getElementById('settingsBtn').addEventListener('click', () => {
       document.getElementById('styleSelect').value = styleMode;
       document.getElementById('motionSelect').value = motionMode;
       document.getElementById('rateSelect').value = String(rate);
+      document.getElementById('simliRelayInput').value = simliRelayUrl;
       document.getElementById('simliKeyInput').value = simliKey;
       document.getElementById('simliFaceInput').value = simliFaceId;
+      document.getElementById('simliTestResult').textContent = '';
       document.getElementById('liveModelSelect').value = liveModel;
       document.getElementById('voiceModeSelect').value = voiceMode;
       document.getElementById('geminiVoiceSelect').value = geminiVoice;
@@ -2172,6 +2225,7 @@ The user currently selected ${LANG_META[lang].label} for practice, so reply natu
       applyStyle(document.getElementById('styleSelect').value);
       applyMotion(document.getElementById('motionSelect').value);
       rate = parseFloat(document.getElementById('rateSelect').value);
+      simliRelayUrl = document.getElementById('simliRelayInput').value.trim().replace(/\/+$/, '');
       simliKey = document.getElementById('simliKeyInput').value.trim();
       simliFaceId = document.getElementById('simliFaceInput').value.trim() || '14c60d62-6ebf-424d-b626-1f4f91c33b04';
       liveModel = document.getElementById('liveModelSelect').value;
@@ -2187,6 +2241,7 @@ The user currently selected ${LANG_META[lang].label} for practice, so reply natu
       localStorage.setItem('nadia_style', styleMode);
       localStorage.setItem('nadia_motion', motionMode);
       localStorage.setItem('nadia_rate', String(rate));
+      localStorage.setItem('nadia_simli_relay', simliRelayUrl);
       localStorage.setItem('nadia_simli_key', simliKey);
       localStorage.setItem('nadia_simli_face', simliFaceId);
       localStorage.setItem('nadia_live_model', liveModel);
@@ -2198,7 +2253,7 @@ The user currently selected ${LANG_META[lang].label} for practice, so reply natu
       localStorage.setItem('nadia_voices', JSON.stringify(preferredVoices));
       updateModeUI();
       settingsOverlay.classList.remove('open');
-      showToast(simliKey ? 'Simli 영상 + Gemini 실시간 통화 준비 완료!' : '설정 저장 완료');
+      showToast((simliRelayUrl || simliKey) ? 'Simli 영상 + Gemini 실시간 통화 준비 완료!' : '설정 저장 완료');
     });
 
     // Init
