@@ -730,7 +730,26 @@
       </div>
 
       <div class="field">
-        <label for="voiceSelect">현재 언어 음성 선택</label>
+        <label for="voiceModeSelect">목소리 엔진</label>
+        <select id="voiceModeSelect">
+          <option value="gemini-tts" selected>Gemini AI 자연 음성 (무료 · 강추!)</option>
+          <option value="browser">기기 기본 음성 (빠름 · 기계음)</option>
+        </select>
+        <div class="hint">Gemini API 키가 있으면 사람처럼 자연스러운 4개 국어 목소리(WAV)로 읽어 줍니다. 한도 초과 시 자동으로 기기 음성으로 이어집니다.</div>
+      </div>
+
+      <div class="field">
+        <label for="geminiVoiceSelect">Gemini AI 목소리 (여자 톤)</label>
+        <select id="geminiVoiceSelect">
+          <option value="Kore" selected>Kore (따뜻하고 안정적 · 추천)</option>
+          <option value="Aoede">Aoede (밝고 산뜻함)</option>
+          <option value="Leda">Leda (부드럽고 다정함)</option>
+          <option value="Zephyr">Zephyr (자연스럽고 담백함)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="voiceSelect">기기 기본 음성 선택 (보조)</label>
         <select id="voiceSelect"></select>
       </div>
 
@@ -987,7 +1006,10 @@
       localStorage.setItem('nadia_model', savedModel);
     }
     let model = savedModel || PROVIDER_MODELS[provider][0].id;
+    let voiceMode = localStorage.getItem('nadia_voice_mode') || 'gemini-tts';
+    let geminiVoice = localStorage.getItem('nadia_gemini_voice') || 'Kore';
     let preferredVoices = JSON.parse(localStorage.getItem('nadia_voices') || '{}');
+    let currentAudio = null;
 
     function currentApiKey() {
       return (apiKeys[provider] || '').trim();
@@ -1173,6 +1195,10 @@
 
     function stopAllAudio() {
       clearTimeout(restartTimer);
+      if (currentAudio) {
+        try { currentAudio.pause(); currentAudio.currentTime = 0; } catch (_) {}
+        currentAudio = null;
+      }
       if (window.speechSynthesis) window.speechSynthesis.cancel();
       if (recognition && isListening) {
         try { recognition.abort(); } catch (_) {}
@@ -1184,7 +1210,87 @@
       setStatus('idle');
     }
 
-    function speakText(text, code = lang, allowAutoNext = false) {
+    function base64ToBlobUrl(b64, mime = 'audio/wav') {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      // If raw PCM (no RIFF header), wrap into 24kHz mono 16-bit WAV
+      let blob;
+      if (mime.includes('wav') || (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46)) {
+        blob = new Blob([bytes], { type: 'audio/wav' });
+      } else {
+        const header = new ArrayBuffer(44);
+        const dv = new DataView(header);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, 'RIFF'); dv.setUint32(4, 36 + bytes.length, true); writeStr(8, 'WAVE');
+        writeStr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+        dv.setUint16(22, 1, true); dv.setUint32(24, 24000, true);
+        dv.setUint32(28, 48000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+        writeStr(36, 'data'); dv.setUint32(40, bytes.length, true);
+        blob = new Blob([header, bytes], { type: 'audio/wav' });
+      }
+      return URL.createObjectURL(blob);
+    }
+
+    async function speakWithGeminiTTS(text, code, allowAutoNext) {
+      const gKey = (apiKeys.gemini || '').trim();
+      if (!gKey) return false;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent?key=${encodeURIComponent(gKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [{ text: `Speak naturally, warmly, and clearly like a friendly tutor: ${text}` }]
+          }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: geminiVoice || 'Kore' } }
+            }
+          }
+        })
+      });
+      if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+      const data = await res.json();
+      const inline = data?.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data)?.inlineData;
+      if (!inline?.data) throw new Error('오디오 데이터 없음');
+
+      const url = base64ToBlobUrl(inline.data, inline.mimeType || 'audio/wav');
+      if (currentAudio) { try { currentAudio.pause(); } catch (_) {} }
+      const audio = new Audio(url);
+      audio.playbackRate = rate;
+      currentAudio = audio;
+      audio.onplay = () => {
+        isSpeaking = true;
+        setStatus('speaking');
+        startLipSync();
+      };
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+        isSpeaking = false;
+        stopLipSync();
+        setStatus('idle');
+        if (allowAutoNext && autoListen && started && !isThinking) {
+          restartTimer = setTimeout(() => {
+            if (!isSpeaking && !isListening && !isThinking) startListening();
+          }, 480);
+        }
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+        isSpeaking = false;
+        stopLipSync();
+        setStatus('idle');
+      };
+      await audio.play();
+      return true;
+    }
+
+    function speakWithBrowserTTS(text, code = lang, allowAutoNext = false) {
       if (!window.speechSynthesis) return;
       clearTimeout(restartTimer);
       window.speechSynthesis.cancel();
@@ -1204,7 +1310,6 @@
         isSpeaking = false;
         stopLipSync();
         setStatus('idle');
-        // Hands-free two-way continuous dialogue!
         if (allowAutoNext && autoListen && started && !isThinking) {
           restartTimer = setTimeout(() => {
             if (!isSpeaking && !isListening && !isThinking) startListening();
@@ -1217,6 +1322,25 @@
         setStatus('idle');
       };
       window.speechSynthesis.speak(u);
+    }
+
+    async function speakText(text, code = lang, allowAutoNext = false) {
+      clearTimeout(restartTimer);
+      if (currentAudio) {
+        try { currentAudio.pause(); } catch (_) {}
+        currentAudio = null;
+      }
+      if (voiceMode === 'gemini-tts' && (apiKeys.gemini || '').trim()) {
+        setStatus('thinking');
+        try {
+          await speakWithGeminiTTS(text, code, allowAutoNext);
+          return;
+        } catch (err) {
+          setStatus('idle');
+          showToast('AI 음성 일시 오류 — 기기 음성으로 이어갑니다');
+        }
+      }
+      speakWithBrowserTTS(text, code, allowAutoNext);
     }
 
     function appendUserBubble(text, code = lang) {
@@ -1592,6 +1716,8 @@ Return STRICT JSON ONLY with keys:
       document.getElementById('styleSelect').value = styleMode;
       document.getElementById('motionSelect').value = motionMode;
       document.getElementById('rateSelect').value = String(rate);
+      document.getElementById('voiceModeSelect').value = voiceMode;
+      document.getElementById('geminiVoiceSelect').value = geminiVoice;
       providerSelect.value = provider;
       populateModelSelect(provider);
       populateVoiceSelect();
@@ -1604,6 +1730,8 @@ Return STRICT JSON ONLY with keys:
       applyStyle(document.getElementById('styleSelect').value);
       applyMotion(document.getElementById('motionSelect').value);
       rate = parseFloat(document.getElementById('rateSelect').value);
+      voiceMode = document.getElementById('voiceModeSelect').value;
+      geminiVoice = document.getElementById('geminiVoiceSelect').value;
       provider = providerSelect.value;
       model = modelSelect.value;
       apiKeys[provider] = apiKeyInput.value.trim();
@@ -1614,13 +1742,15 @@ Return STRICT JSON ONLY with keys:
       localStorage.setItem('nadia_style', styleMode);
       localStorage.setItem('nadia_motion', motionMode);
       localStorage.setItem('nadia_rate', String(rate));
+      localStorage.setItem('nadia_voice_mode', voiceMode);
+      localStorage.setItem('nadia_gemini_voice', geminiVoice);
       localStorage.setItem('nadia_provider', provider);
       localStorage.setItem('nadia_model', model);
       localStorage.setItem('nadia_api_keys', JSON.stringify(apiKeys));
       localStorage.setItem('nadia_voices', JSON.stringify(preferredVoices));
       updateModeUI();
       settingsOverlay.classList.remove('open');
-      showToast(currentApiKey() ? `${PROVIDER_LABELS[provider]} AI 연결 저장 완료!` : '설정 저장 완료');
+      showToast(currentApiKey() ? `${PROVIDER_LABELS[provider]} AI + 자연 음성 저장 완료!` : '설정 저장 완료');
     });
 
     // Init
