@@ -3,7 +3,7 @@
 얼굴을 보며 눈을 맞추고 대화하는 **영어 · 한국어 · 일본어 · 중국어 AI 회화 선생님** 웹 앱입니다.
 별도 설치 없이 브라우저에서 바로 실행되며, GitHub Pages로 무료 공개 배포되어 있습니다.
 
-- **바로 접속:** https://myhoon76-svg.github.io/nadia-ai-tutor/
+- **바로 접속:** https://myhoon76-svg.github.io/silver/
 
 ## 주요 기능
 
