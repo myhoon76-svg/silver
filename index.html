@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1526" />
+  <title>NADIA · 4개국어 AI 선생님</title>
+  <style>
+    :root {
+      --bg: #08111f;
+      --glass: rgba(10, 20, 38, 0.56);
+      --glass-strong: rgba(10, 20, 38, 0.84);
+      --border: rgba(165, 210, 255, 0.22);
+      --text: #f5f8ff;
+      --muted: #b7c8e6;
+      --accent: #4cc9ff;
+      --accent-glow: rgba(76, 201, 255, 0.45);
+      --warm: #ffcb7d;
+      --danger: #ff6b6b;
+      --ok: #5be49b;
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-t: env(safe-area-inset-top, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Hiragino Sans", "PingFang SC", sans-serif;
+    }
+
+    .app {
+      position: relative;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #162b4d 0%, #08111f 75%);
+    }
+
+    /* Full-screen animated portrait stage */
+    .stage {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .portrait-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-origin: 50% 42%;
+      animation: breathe 5.6s ease-in-out infinite;
+      will-change: transform;
+    }
+
+    .portrait-wrap.speaking {
+      animation: speakMotion 1.6s ease-in-out infinite;
+    }
+
+    .portrait-wrap.listening {
+      animation: listenMotion 3.2s ease-in-out infinite;
+    }
+
+    @keyframes breathe {
+      0%, 100% { transform: scale(1.03) translate3d(0, 0, 0); }
+      50% { transform: scale(1.045) translate3d(0, -4px, 0); }
+    }
+
+    @keyframes speakMotion {
+      0%, 100% { transform: scale(1.045) translate3d(0, -2px, 0) rotate(0deg); }
+      25% { transform: scale(1.052) translate3d(1px, -5px, 0) rotate(0.28deg); }
+      50% { transform: scale(1.048) translate3d(0, -1px, 0) rotate(-0.18deg); }
+      75% { transform: scale(1.054) translate3d(-1px, -4px, 0) rotate(0.2deg); }
+    }
+
+    @keyframes listenMotion {
+      0%, 100% { transform: scale(1.04) translate3d(0, -1px, 0) rotate(-0.3deg); }
+      50% { transform: scale(1.05) translate3d(0, -4px, 0) rotate(0.3deg); }
+    }
+
+    .portrait {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 22%;
+      opacity: 0;
+      transition: opacity 0.055s linear;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .portrait.active { opacity: 1; }
+
+    /* Ambient ocean/pendant glow overlay */
+    .vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        linear-gradient(180deg, rgba(6, 13, 25, 0.62) 0%, rgba(6, 13, 25, 0.0) 20%, rgba(6, 13, 25, 0.0) 56%, rgba(6, 13, 25, 0.88) 100%);
+    }
+
+    .pendant-aura {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      box-shadow: inset 0 0 90px rgba(76, 201, 255, 0.45);
+    }
+
+    .pendant-aura.on { opacity: 1; }
+
+    /* Sparkles canvas */
+    #fx {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    /* Top bar */
+    .topbar {
+      position: absolute;
+      top: calc(12px + var(--safe-t));
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 10;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 13px;
+      border-radius: 999px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 10px var(--ok);
+      flex-shrink: 0;
+    }
+
+    .dot.listening {
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+      animation: pulseDot 0.9s ease-in-out infinite;
+    }
+
+    .dot.speaking {
+      background: var(--warm);
+      box-shadow: 0 0 12px var(--warm);
+      animation: pulseDot 0.7s ease-in-out infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.7; }
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .icon-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      color: var(--text);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-size: 17px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .icon-btn:active { transform: scale(0.94); }
+
+    /* Language switcher bar */
+    .lang-row {
+      position: absolute;
+      top: calc(60px + var(--safe-t));
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 10;
+    }
+
+    .lang-tabs {
+      display: inline-flex;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      gap: 2px;
+    }
+
+    .lang-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease;
+      white-space: nowrap;
+    }
+
+    .lang-btn.active {
+      background: linear-gradient(135deg, #2fb5f5, #578bff);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(47, 181, 245, 0.35);
+    }
+
+    .mode-badge {
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .mode-badge.ai {
+      color: #8ee7ff;
+      border-color: rgba(76, 201, 255, 0.5);
+    }
+
+    /* Bottom overlay: subtitles + quick topics + controls */
+    .bottom {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 0 14px calc(14px + var(--safe-b));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 12;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    .subtitle-card {
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-radius: 20px;
+      padding: 13px 15px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+    }
+
+    .subtitle-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 5px;
+      gap: 8px;
+    }
+
+    .speaker-name {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 0.04em;
+    }
+
+    .replay-btn {
+      border: 1px solid rgba(165, 210, 255, 0.3);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .subtitle-main {
+      font-size: 16.5px;
+      line-height: 1.45;
+      font-weight: 600;
+      color: #fff;
+      word-break: keep-all;
+    }
+
+    .subtitle-sub {
+      margin-top: 5px;
+      font-size: 13px;
+      line-height: 1.4;
+      color: #cfe0fb;
+    }
+
+    .subtitle-tip {
+      margin-top: 6px;
+      font-size: 12px;
+      line-height: 1.38;
+      color: var(--warm);
+    }
+
+    .quad-bar {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .quad-btn {
+      border: 1px solid rgba(165, 210, 255, 0.25);
+      background: rgba(255, 255, 255, 0.07);
+      color: #dbe9ff;
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .quad-btn:active { transform: scale(0.95); }
+
+    /* Quick topic chips */
+    .chips {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+    }
+
+    .chips::-webkit-scrollbar { display: none; }
+
+    .chip {
+      flex: 0 0 auto;
+      border: 1px solid var(--border);
+      background: rgba(12, 24, 46, 0.66);
+      color: #e6f0ff;
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      cursor: pointer;
+    }
+
+    .chip:active { transform: scale(0.96); }
+
+    /* Controls row */
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .text-bar {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(12, 24, 46, 0.78);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 6px 5px 14px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .text-bar input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: #fff;
+      font-size: 14.5px;
+      outline: none;
+    }
+
+    .text-bar input::placeholder { color: #8da6cc; }
+
+    .send-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 0;
+      background: rgba(76, 201, 255, 0.25);
+      color: #fff;
+      font-size: 15px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .mic-btn {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      border: 2px solid rgba(180, 232, 255, 0.65);
+      background: linear-gradient(145deg, #27aef5, #3d6bff);
+      color: #fff;
+      font-size: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 24px rgba(47, 174, 245, 0.45);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.16s ease, box-shadow 0.2s ease, background 0.2s ease;
+    }
+
+    .mic-btn.listening {
+      background: linear-gradient(145deg, #ff5d73, #ff8f5c);
+      border-color: #ffd3d9;
+      box-shadow: 0 0 0 10px rgba(255, 93, 115, 0.2), 0 8px 26px rgba(255, 93, 115, 0.5);
+      animation: micPulse 1.15s ease-in-out infinite;
+    }
+
+    @keyframes micPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.07); }
+    }
+
+    .mic-btn:active { transform: scale(0.94); }
+
+    /* Drawers / Modals */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 9, 18, 0.62);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 30;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+    }
+
+    .overlay.open { display: flex; }
+
+    .sheet {
+      width: 100%;
+      max-width: 560px;
+      max-height: 78dvh;
+      background: #0d1a30;
+      border: 1px solid var(--border);
+      border-radius: 24px 24px 0 0;
+      padding: 18px 18px calc(22px + var(--safe-b));
+      overflow-y: auto;
+      box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .sheet-head h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .close-btn {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+
+    .field {
+      margin-bottom: 14px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: #d6e4fa;
+      margin-bottom: 6px;
+    }
+
+    .field input, .field select {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff;
+      border-radius: 12px;
+      padding: 11px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+
+    .field .hint {
+      margin-top: 5px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+
+    .primary-btn {
+      width: 100%;
+      border: 0;
+      background: linear-gradient(135deg, #2fb5f5, #4d7bff);
+      color: #fff;
+      border-radius: 14px;
+      padding: 12px;
+      font-size: 14.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .msg-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .msg {
+      padding: 10px 12px;
+      border-radius: 14px;
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: rgba(56, 132, 255, 0.28);
+      border: 1px solid rgba(110, 175, 255, 0.35);
+      max-width: 85%;
+    }
+
+    .msg.nadia {
+      align-self: flex-start;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid var(--border);
+      max-width: 92%;
+      cursor: pointer;
+    }
+
+    .msg-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+
+    /* Intro splash for first audio unlock on mobile */
+    .welcome {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 24px 22px calc(38px + var(--safe-b));
+      background: linear-gradient(180deg, rgba(8, 17, 31, 0.1) 0%, rgba(8, 17, 31, 0.35) 55%, rgba(8, 17, 31, 0.9) 100%);
+      text-align: center;
+    }
+
+    .welcome.hidden { display: none; }
+
+    .welcome h1 {
+      margin: 0 0 8px;
+      font-size: 27px;
+      letter-spacing: -0.02em;
+      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+    }
+
+    .welcome p {
+      margin: 0 0 20px;
+      font-size: 14.5px;
+      line-height: 1.5;
+      color: #dce9ff;
+      max-width: 340px;
+    }
+
+    .start-btn {
+      border: 0;
+      border-radius: 999px;
+      padding: 15px 34px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      background: linear-gradient(135deg, #27aef5, #4b73ff);
+      box-shadow: 0 10px 28px rgba(47, 174, 245, 0.5);
+      cursor: pointer;
+    }
+
+    .toast {
+      position: fixed;
+      top: calc(108px + var(--safe-t));
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(12, 24, 46, 0.9);
+      border: 1px solid var(--border);
+      color: #fff;
+      font-size: 12.5px;
+      z-index: 35;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+
+    .toast.show { opacity: 1; }
+
+    @media (min-width: 780px) {
+      .portrait { object-fit: cover; object-position: center 20%; }
+      .bottom { padding-bottom: 22px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="stage">
+      <div class="portrait-wrap" id="portraitWrap">
+        <img id="imgNeutral" class="portrait active" src="assets/nadia_real_neutral.jpg" alt="NADIA" />
+        <img id="imgBlink" class="portrait" src="assets/nadia_real_blink.jpg" alt="NADIA blinking" />
+        <img id="imgTalk" class="portrait" src="assets/nadia_real_talk_open.jpg" alt="NADIA speaking" />
+        <img id="imgHappy" class="portrait" src="assets/nadia_real_happy.jpg" alt="NADIA smiling" />
+      </div>
+      <div class="pendant-aura" id="pendantAura"></div>
+      <canvas id="fx"></canvas>
+      <div class="vignette"></div>
+    </div>
+
+    <header class="topbar">
+      <div class="status-pill">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">NADIA · 대기 중</span>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="subToggleBtn" title="자막 켜기/끄기">💬</button>
+        <button class="icon-btn" id="logBtn" title="대화 기록">📜</button>
+        <button class="icon-btn" id="settingsBtn" title="설정">⚙️</button>
+      </div>
+    </header>
+
+    <div class="lang-row">
+      <div class="lang-tabs" role="tablist" aria-label="언어 선택">
+        <button class="lang-btn active" data-lang="en">EN</button>
+        <button class="lang-btn" data-lang="ko">한국어</button>
+        <button class="lang-btn" data-lang="ja">日本語</button>
+        <button class="lang-btn" data-lang="zh">中文</button>
+      </div>
+      <div class="mode-badge" id="modeBadge">무료 내장 튜터</div>
+    </div>
+
+    <div class="bottom">
+      <section class="subtitle-card" id="subtitleCard">
+        <div class="subtitle-head">
+          <span class="speaker-name" id="speakerLabel">NADIA · ENGLISH</span>
+          <button class="replay-btn" id="replayBtn">🔊 다시 듣기</button>
+        </div>
+        <div class="subtitle-main" id="subMain">Tap Start to meet Nadia and talk face to face in 4 languages.</div>
+        <div class="subtitle-sub" id="subSub">시작 버튼을 누르면 나디아와 눈 맞추며 영어·한국어·일본어·중국어로 대화할 수 있어요.</div>
+        <div class="subtitle-tip" id="subTip"></div>
+        <div class="quad-bar" id="quadBar"></div>
+      </section>
+
+      <div class="chips" id="chips">
+        <button class="chip" data-topic="greet">👋 인사하기</button>
+        <button class="chip" data-topic="airport">✈️ 입국심사</button>
+        <button class="chip" data-topic="shipyard">🚢 조선소·출장</button>
+        <button class="chip" data-topic="restaurant">🍽️ 식당 주문</button>
+        <button class="chip" data-topic="hotel">🏨 호텔 체크인</button>
+        <button class="chip" data-topic="smalltalk">☕ 일상 대화</button>
+      </div>
+
+      <div class="controls">
+        <div class="text-bar">
+          <input id="textInput" type="text" placeholder="말하거나 여기에 입력해 보세요…" autocomplete="off" />
+          <button class="send-btn" id="sendBtn" aria-label="전송">➤</button>
+        </div>
+        <button class="mic-btn" id="micBtn" aria-label="마이크로 말하기">🎤</button>
+      </div>
+    </div>
+
+    <div class="welcome" id="welcomeScreen">
+      <h1>NADIA</h1>
+      <p>얼굴을 보며 눈 맞추고 대화하는<br/>나만의 영어 · 한국어 · 일본어 · 중국어 AI 선생님</p>
+      <button class="start-btn" id="startBtn">대화 시작하기</button>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <!-- Transcript drawer -->
+    <div class="overlay" id="logOverlay">
+      <div class="sheet">
+        <div class="sheet-head">
+          <h2>대화 기록</h2>
+          <button class="close-btn" id="closeLog">닫기</button>
+        </div>
+        <div class="msg-list" id="msgList"></div>
+      </div>
+    </div>
+
+    <!-- Settings drawer -->
+    <div class="overlay" id="settingsOverlay">
+      <div class="sheet">
+        <div class="sheet-head">
+          <h2>설정</h2>
+          <button class="close-btn" id="closeSettings">닫기</button>
+        </div>
+
+        <div class="field">
+          <label for="styleSelect">캐릭터 스타일</label>
+          <select id="styleSelect">
+            <option value="real" selected>실사 · 서구형 발코니 (기본)</option>
+            <option value="east">실사 · 동양인 발코니</option>
+            <option value="sun">실사 · 여름 바다 모험</option>
+            <option value="anime">90년대 레트로 애니메이션</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="rateSelect">말하기 속도</label>
+          <select id="rateSelect">
+            <option value="0.82">조금 천천히 (0.82x)</option>
+            <option value="0.98" selected>자연스럽게 (1.0x)</option>
+            <option value="1.15">조금 빠르게 (1.15x)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="voiceSelect">현재 언어 음성 선택 (선택)</label>
+          <select id="voiceSelect"></select>
+          <div class="hint">기기(안드로이드/아이폰/PC)에 설치된 자연스러운 여성 음성을 자동으로 고르며, 직접 바꿀 수도 있어요.</div>
+        </div>
+
+        <div class="field">
+          <label for="apiKeyInput">자유 AI 대화 모드 — Gemini API 키 (선택)</label>
+          <input id="apiKeyInput" type="password" placeholder="AIza... (비워 두면 무료 내장 튜터로 동작)" />
+          <div class="hint">
+            키 없이도 상황별 4개 국어 회화·발음 듣기·따라 말하기가 바로 됩니다.<br/>
+            Google AI Studio에서 발급한 무료 Gemini API 키를 넣으면 어떤 주제든 실시간 자유 대화가 가능해요. 키는 이 기기 브라우저(localStorage)에만 저장됩니다.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="modelSelect">Gemini 모델 (API 키 사용 시)</label>
+          <select id="modelSelect">
+            <option value="gemini-2.0-flash">gemini-2.0-flash (빠름)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash (똑똑함)</option>
+          </select>
+        </div>
+
+        <button class="primary-btn" id="saveSettingsBtn">설정 저장하기</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const LANG_META = {
+      en: { label: 'ENGLISH', short: 'EN', bcp: 'en-US', placeholder: 'Say or type in English…' },
+      ko: { label: '한국어', short: 'KR', bcp: 'ko-KR', placeholder: '한국어로 말하거나 입력해 보세요…' },
+      ja: { label: '日本語', short: 'JP', bcp: 'ja-JP', placeholder: '日本語で話すか入力してみて…' },
+      zh: { label: '中文', short: 'ZH', bcp: 'zh-CN', placeholder: '用中文说或输入试试…' }
+    };
+
+    // Built-in 4-language rich scenario library (zero API key required)
+    const SCENARIOS = {
+      greet: {
+        en: "Hi there! I'm Nadia. I'm so glad to meet you face to face. How is your day going?",
+        ko: "안녕하세요! 저는 나디아예요. 이렇게 얼굴 보며 만나서 정말 반가워요. 오늘 하루 어떠셨어요?",
+        ja: "こんにちは！ナディアです。こうしてお顔を見ながらお話しできてうれしいです。今日はどんな一日でしたか？",
+        zh: "你好！我是娜迪亚。很高兴能这样面对面和你聊天。你今天过得怎么样？",
+        tip: "가장 자연스러운 첫인사예요. 끝에 'How about you?'를 붙여 이어 가 보세요!"
+      },
+      airport: {
+        en: "Good afternoon! What is the purpose of your visit, and how long will you be staying?",
+        ko: "안녕하세요! 방문 목적이 무엇이고, 얼마나 머무르실 예정인가요?",
+        ja: "こんにちは！ご訪問の目的と、ご滞在の期間を教えていただけますか？",
+        zh: "下午好！请问您这次访问的目的是什么？打算停留多久？",
+        tip: "출장 답장: \"I'm here for a business trip. I'll be visiting a shipyard for about ten days.\""
+      },
+      shipyard: {
+        en: "Nice to finally meet you in person! Who should we check with for the safety briefing and gate pass?",
+        ko: "드디어 직접 뵙게 되어 반갑습니다! 안전 교육과 출입증은 어느 분께 확인하면 될까요?",
+        ja: "ようやくお会いできてうれしいです！安全教育と入構証は、どなたに確認すればよろしいですか？",
+        zh: "终于见到您本人了！请问安全培训和入厂证需要找哪位负责人确认？",
+        tip: "현장 미팅에서 바로 쓰기 좋은 표현: 'on short notice'(촉박한 일정에도)를 곁들여 보세요!"
+      },
+      restaurant: {
+        en: "Welcome! Would you like to see the menu, or are you ready to order something warm?",
+        ko: "어서 오세요! 메뉴판을 보시겠어요, 아니면 따뜻한 걸로 바로 주문하시겠어요?",
+        ja: "いらっしゃいませ！メニューをご覧になりますか？それとも温かいものをご注文されますか？",
+        zh: "欢迎光临！您想先看看菜单，还是准备点点热的食物？",
+        tip: "주문할 때: \"Could I have a recommendation, please?\" (추천 메뉴 하나 부탁드려요!)"
+      },
+      hotel: {
+        en: "Welcome to our hotel! May I have your passport and reservation name, please?",
+        ko: "호텔에 오신 걸 환영합니다! 여권과 예약자 성함을 알려 주시겠어요?",
+        ja: "当ホテルへようこそ！パスポートとご予約のお名前をお願いいたします。",
+        zh: "欢迎入住本酒店！请出示您的护照并告诉我预订姓名，好吗？",
+        tip: "체크인 요청: \"Could I have a quiet room on a higher floor, if possible?\""
+      },
+      smalltalk: {
+        en: "The ocean breeze feels wonderful tonight. What is one small thing that made you smile today?",
+        ko: "오늘 밤 바닷바람이 정말 좋네요. 오늘 미소 짓게 한 작은 일이 있었나요?",
+        ja: "今夜は海風がとても気持ちいいですね。今日、思わず笑顔になったことはありましたか？",
+        zh: "今晚的海风真舒服。今天有没有什么让你开心的小事？",
+        tip: "편하게 답해 보세요: \"Honestly, I'm just glad I had a quiet evening.\""
+      }
+    };
+
+    const BUILTIN_REPLIES = [
+      {
+        match: /hello|hi|hey|안녕|こんにち|你好|嗨/i,
+        en: "Hello! It's wonderful to hear your voice. What shall we practice together today?",
+        ko: "안녕하세요! 목소리 들으니까 정말 반가워요. 오늘은 어떤 상황으로 연습해 볼까요?",
+        ja: "こんにちは！お声が聞けてうれしいです。今日はどんなシチュエーションを練習しましょうか？",
+        zh: "你好！听到你的声音真开心。今天我们想练习什么场景呢？",
+        tip: "아래 주제 버튼(입국심사·조선소·식당·호텔)을 눌러 바로 롤플레이를 시작해 보세요!"
+      },
+      {
+        match: /business|trip|shipyard|mmhe|work|출장|조선소|미팅|出張|造船|出差|船厂/i,
+        en: "Great answer! Your phrasing is clear. Next, try asking: 'When can we start the site inspection?'",
+        ko: "아주 좋은 답변이에요! 전달력이 깔끔해요. 다음은 \"현장 점검은 언제 시작할 수 있을까요?\"라고 물어보세요.",
+        ja: "素晴らしい答えです！とても分かりやすいですね。次は「現場確認はいつ始められますか？」と言ってみましょう。",
+        zh: "回答得非常好！表达很清晰。接下来试着问一句：“我们什么时候可以开始现场检查？”",
+        tip: "출장·비즈니스에서는 짧고 또렷한 문장이 가장 잘 통합니다!"
+      },
+      {
+        match: /thank|고마|감사|ありがと|谢谢|感謝/i,
+        en: "You're very welcome! Keep speaking with me every day—your confidence will grow fast.",
+        ko: "천만에요! 매일 이렇게 조금씩 눈 맞추며 말하면 금방 자신감이 붙을 거예요.",
+        ja: "どういたしまして！毎日少しずつ私と話せば、きっと自信がつきますよ。",
+        zh: "不客气！每天像这样和我说几句，你的自信一定会越来越强。",
+        tip: "'Thank you so much for your help.'라고 붙이면 훨씬 따뜻하게 들려요."
+      },
+      {
+        match: /menu|food|eat|coffee|order|주문|음식|커피|먹|メニュー|注文|点菜|咖啡/i,
+        en: "Sounds delicious! To sound polite, you can say: 'Could I get this without ice, please?'",
+        ko: "맛있겠네요! 더 공손하게 말하고 싶으면 \"얼음은 빼고 주실 수 있을까요?\"라고 해 보세요.",
+        ja: "おいしそうですね！丁寧に言うなら「氷なしでお願いできますか？」が使えますよ。",
+        zh: "听起来真不错！如果想更礼貌，可以说：“请不要加冰，可以吗？”",
+        tip: "'I'd like ...'는 'I want ...'보다 훨씬 자연스러운 주문 표현이에요."
+      },
+      {
+        match: /bye|good night|잘자|안녕히|バイバイ|おやすみ|再见|晚安/i,
+        en: "Have a wonderful rest! I'll be right here waiting by the sea whenever you want to talk again.",
+        ko: "푹 쉬세요! 다시 이야기하고 싶을 때 언제든 이 바다 앞에서 기다리고 있을게요.",
+        ja: "ゆっくり休んでくださいね！またお話ししたくなったらいつでもここで待っています。",
+        zh: "好好休息吧！想再聊天的时候，我随时在这片海边等你。",
+        tip: "밤 인사는 'Have a great evening!'으로 마무리하면 아주 자연스러워요."
+      }
+    ];
+
+    const DEFAULT_FALLBACK = {
+      en: "I heard you clearly! That sounds great. Could you tell me a little more, or try saying it in another language?",
+      ko: "잘 들었어요! 정말 좋네요. 조금 더 이야기해 주시거나, 아래 버튼으로 다른 언어로도 들어 보세요!",
+      ja: "しっかり聞こえましたよ！素敵ですね。もう少し詳しく教えていただけますか？",
+      zh: "我听得很清楚！真不错。能再多说一点吗，或者点下面的按钮听听其他语言？",
+      tip: "팁: 설정(⚙️)에서 무료 Gemini API 키를 넣으면 어떤 주제든 나디아와 100% 자유 대화가 열려요!"
+    };
+
+    // State
+    let lang = localStorage.getItem('nadia_lang') || 'en';
+    let styleMode = localStorage.getItem('nadia_style') || 'real';
+    let rate = parseFloat(localStorage.getItem('nadia_rate') || '0.98');
+    let apiKey = localStorage.getItem('nadia_gemini_key') || '';
+    let model = localStorage.getItem('nadia_gemini_model') || 'gemini-2.0-flash';
+    let preferredVoices = JSON.parse(localStorage.getItem('nadia_voices') || '{}');
+    let showSubs = true;
+    let isListening = false;
+    let isSpeaking = false;
+    let lastPack = SCENARIOS.greet;
+    let lastSpokenLang = lang;
+    let history = [];
+    let voices = [];
+    let recognition = null;
+    let blinkTimer = null;
+    let lipTimer = null;
+    let happyTimer = null;
+
+    // Elements
+    const imgNeutral = document.getElementById('imgNeutral');
+    const imgBlink = document.getElementById('imgBlink');
+    const imgTalk = document.getElementById('imgTalk');
+    const imgHappy = document.getElementById('imgHappy');
+    const portraitWrap = document.getElementById('portraitWrap');
+    const pendantAura = document.getElementById('pendantAura');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const speakerLabel = document.getElementById('speakerLabel');
+    const subMain = document.getElementById('subMain');
+    const subSub = document.getElementById('subSub');
+    const subTip = document.getElementById('subTip');
+    const quadBar = document.getElementById('quadBar');
+    const subtitleCard = document.getElementById('subtitleCard');
+    const modeBadge = document.getElementById('modeBadge');
+    const textInput = document.getElementById('textInput');
+    const micBtn = document.getElementById('micBtn');
+    const welcomeScreen = document.getElementById('welcomeScreen');
+    const toastEl = document.getElementById('toast');
+
+    function applyStyle(nextStyle) {
+      if (['sun', 'east', 'real', 'anime'].includes(nextStyle)) styleMode = nextStyle;
+      else styleMode = 'sun';
+      const prefixMap = {
+        sun: 'assets/nadia_sun_',
+        east: 'assets/nadia_east_',
+        real: 'assets/nadia_real_',
+        anime: 'assets/nadia_'
+      };
+      const p = prefixMap[styleMode];
+      imgNeutral.src = p + 'neutral.jpg';
+      imgBlink.src = p + 'blink.jpg';
+      imgTalk.src = p + 'talk_open.jpg';
+      imgHappy.src = p + 'happy.jpg';
+    }
+
+    function setExpression(expr) {
+      imgNeutral.classList.toggle('active', expr === 'neutral');
+      imgBlink.classList.toggle('active', expr === 'blink');
+      imgTalk.classList.toggle('active', expr === 'talk');
+      imgHappy.classList.toggle('active', expr === 'happy');
+    }
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
+    }
+
+    function updateStatus(mode) {
+      statusDot.className = 'dot';
+      portraitWrap.classList.remove('speaking', 'listening');
+      pendantAura.classList.remove('on');
+      if (mode === 'listening') {
+        statusDot.classList.add('listening');
+        statusText.textContent = 'NADIA · 듣는 중…';
+        portraitWrap.classList.add('listening');
+        pendantAura.classList.add('on');
+      } else if (mode === 'speaking') {
+        statusDot.classList.add('speaking');
+        statusText.textContent = 'NADIA · 말하는 중';
+        portraitWrap.classList.add('speaking');
+        pendantAura.classList.add('on');
+      } else if (mode === 'thinking') {
+        statusDot.classList.add('listening');
+        statusText.textContent = 'NADIA · 생각 중…';
+        pendantAura.classList.add('on');
+      } else {
+        statusText.textContent = 'NADIA · 대기 중';
+      }
+    }
+
+    function updateModeBadge() {
+      if (apiKey.trim()) {
+        modeBadge.textContent = '실시간 자유 AI';
+        modeBadge.classList.add('ai');
+      } else {
+        modeBadge.textContent = '무료 내장 튜터';
+        modeBadge.classList.remove('ai');
+      }
+    }
+
+    // Natural blinking loop
+    function scheduleBlink() {
+      clearTimeout(blinkTimer);
+      const delay = 2600 + Math.random() * 3400;
+      blinkTimer = setTimeout(() => {
+        if (!isSpeaking && !happyTimer) {
+          setExpression('blink');
+          setTimeout(() => {
+            if (!isSpeaking && !happyTimer) setExpression('neutral');
+          }, 145);
+        }
+        scheduleBlink();
+      }, delay);
+    }
+
+    // Lip-sync loop
+    function startLipSync() {
+      stopLipSync();
+      let open = false;
+      const step = () => {
+        if (!isSpeaking) return;
+        open = !open;
+        setExpression(open ? 'talk' : 'neutral');
+        lipTimer = setTimeout(step, open ? (105 + Math.random() * 75) : (85 + Math.random() * 65));
+      };
+      step();
+    }
+
+    function stopLipSync() {
+      clearTimeout(lipTimer);
+      lipTimer = null;
+      if (!happyTimer) setExpression('neutral');
+    }
+
+    function flashHappy(ms = 1150) {
+      clearTimeout(happyTimer);
+      setExpression('happy');
+      happyTimer = setTimeout(() => {
+        happyTimer = null;
+        if (!isSpeaking) setExpression('neutral');
+      }, ms);
+    }
+
+    // Subtle ocean sparkles canvas
+    const fx = document.getElementById('fx');
+    const ctx = fx.getContext('2d');
+    let particles = [];
+    function resizeFx() {
+      fx.width = window.innerWidth;
+      fx.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeFx);
+    resizeFx();
+    for (let i = 0; i < 24; i++) {
+      particles.push({
+        x: Math.random() * window.innerWidth,
+        y: Math.random() * window.innerHeight,
+        r: 0.8 + Math.random() * 1.9,
+        vy: -0.18 - Math.random() * 0.28,
+        a: 0.15 + Math.random() * 0.45
+      });
+    }
+    function drawFx() {
+      ctx.clearRect(0, 0, fx.width, fx.height);
+      const boost = (isSpeaking || isListening) ? 1.9 : 1;
+      for (const p of particles) {
+        p.y += p.vy * boost;
+        if (p.y < -10) {
+          p.y = fx.height + 10;
+          p.x = Math.random() * fx.width;
+        }
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * (isSpeaking ? 1.2 : 1), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(130, 220, 255, ${Math.min(0.85, p.a * boost)})`;
+        ctx.fill();
+      }
+      requestAnimationFrame(drawFx);
+    }
+    drawFx();
+
+    // Voice loading & selection
+    function loadVoices() {
+      voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+      populateVoiceSelect();
+    }
+    if (window.speechSynthesis) {
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+
+    function pickBestVoice(code) {
+      const bcp = LANG_META[code].bcp.toLowerCase();
+      const short = code.toLowerCase();
+      const savedName = preferredVoices[code];
+      if (savedName) {
+        const found = voices.find(v => v.name === savedName);
+        if (found) return found;
+      }
+      const matches = voices.filter(v => v.lang.toLowerCase().replace('_', '-').startsWith(short));
+      if (!matches.length) return null;
+      const exact = matches.filter(v => v.lang.toLowerCase().replace('_', '-') === bcp);
+      const pool = exact.length ? exact : matches;
+      const femaleHint = /female|samantha|victoria|karen|zira|aria|jenny|ava|emma|yuna|kyoko|otoya|haruka|nanami|xiaoxiao|tingting|meijia|google|natural|neural/i;
+      return pool.find(v => femaleHint.test(v.name)) || pool[0];
+    }
+
+    function populateVoiceSelect() {
+      const sel = document.getElementById('voiceSelect');
+      sel.innerHTML = '';
+      const def = document.createElement('option');
+      def.value = '';
+      def.textContent = '자동 선택 (추천 여성 음성)';
+      sel.appendChild(def);
+      const filtered = voices.filter(v => v.lang.toLowerCase().startsWith(lang));
+      for (const v of filtered) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = `${v.name} (${v.lang})`;
+        if (preferredVoices[lang] === v.name) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    function speakText(text, speakLang = lang) {
+      if (!window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = LANG_META[speakLang].bcp;
+      utter.rate = rate;
+      utter.pitch = 1.04;
+      const v = pickBestVoice(speakLang);
+      if (v) utter.voice = v;
+
+      utter.onstart = () => {
+        isSpeaking = true;
+        updateStatus('speaking');
+        startLipSync();
+      };
+      utter.onboundary = () => {
+        if (isSpeaking && !happyTimer) setExpression('talk');
+      };
+      utter.onend = () => {
+        isSpeaking = false;
+        stopLipSync();
+        updateStatus('idle');
+      };
+      utter.onerror = () => {
+        isSpeaking = false;
+        stopLipSync();
+        updateStatus('idle');
+      };
+      window.speechSynthesis.speak(utter);
+    }
+
+    function renderNadiaPack(pack, speakLang = lang, shouldSpeak = true, recordHistory = true) {
+      lastPack = pack;
+      lastSpokenLang = speakLang;
+      const mainText = pack[speakLang] || pack.en || pack.ko || '';
+      const koreanText = speakLang === 'ko' ? (pack.en || '') : (pack.ko || '');
+      speakerLabel.textContent = `NADIA · ${LANG_META[speakLang].label}`;
+      subMain.textContent = mainText;
+      subSub.textContent = koreanText;
+      subTip.textContent = pack.tip ? `💡 ${pack.tip}` : '';
+
+      quadBar.innerHTML = '';
+      for (const code of ['en', 'ko', 'ja', 'zh']) {
+        if (!pack[code]) continue;
+        const btn = document.createElement('button');
+        btn.className = 'quad-btn';
+        btn.textContent = `🔊 ${LANG_META[code].short}`;
+        btn.onclick = () => {
+          renderNadiaPack(pack, code, true, false);
+        };
+        quadBar.appendChild(btn);
+      }
+
+      if (recordHistory) {
+        history.push({ role: 'nadia', lang: speakLang, text: mainText, sub: koreanText, pack });
+      }
+      if (shouldSpeak) {
+        speakText(mainText, speakLang);
+      }
+    }
+
+    function setLanguage(nextLang) {
+      lang = nextLang;
+      localStorage.setItem('nadia_lang', lang);
+      document.querySelectorAll('.lang-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.lang === lang);
+      });
+      textInput.placeholder = LANG_META[lang].placeholder;
+      populateVoiceSelect();
+      if (recognition && isListening) stopListening();
+      if (lastPack && lastPack[lang]) {
+        renderNadiaPack(lastPack, lang, true, false);
+      }
+    }
+
+    async function callGemini(userText) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+      const sysPrompt = `You are Nadia, a warm, encouraging, bright female multilingual AI language teacher inspired by classic ocean-adventure spirit (not claiming to be human).
+The user is a Korean speaker practicing ${LANG_META[lang].label}.
+Respond naturally as in a friendly face-to-face video call. Keep replies short (1-2 natural sentences) so they sound great when spoken aloud.
+Return STRICT JSON ONLY with keys:
+"en": English version,
+"ko": Korean meaning/reply,
+"ja": Natural Japanese version,
+"zh": Natural Simplified Chinese version,
+"tip": One short helpful coaching tip or gentle phrasing correction in Korean.`;
+
+      const recent = history.slice(-6).map(m => `${m.role === 'user' ? 'User' : 'Nadia'}: ${m.text}`).join('\n');
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: `${sysPrompt}\n\nRecent conversation:\n${recent}\nUser (${LANG_META[lang].label}): ${userText}` }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
+        })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      return JSON.parse(cleaned);
+    }
+
+    function pickBuiltinReply(text) {
+      for (const item of BUILTIN_REPLIES) {
+        if (item.match.test(text)) return item;
+      }
+      return DEFAULT_FALLBACK;
+    }
+
+    async function handleUserMessage(rawText) {
+      const text = rawText.trim();
+      if (!text) return;
+      textInput.value = '';
+      history.push({ role: 'user', lang, text });
+      flashHappy(650);
+
+      if (apiKey.trim()) {
+        updateStatus('thinking');
+        try {
+          const pack = await callGemini(text);
+          flashHappy(900);
+          renderNadiaPack(pack, lang, true, true);
+          return;
+        } catch (err) {
+          showToast('API 응답 오류 — 내장 튜터로 이어 갈게요');
+        }
+      }
+      const reply = pickBuiltinReply(text);
+      renderNadiaPack(reply, lang, true, true);
+    }
+
+    // Speech Recognition (Web Speech API)
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    function startListening() {
+      if (!SpeechRec) {
+        showToast('이 브라우저는 음성 인식을 지원하지 않아 텍스트로 입력해 주세요');
+        return;
+      }
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      isSpeaking = false;
+      stopLipSync();
+
+      recognition = new SpeechRec();
+      recognition.lang = LANG_META[lang].bcp;
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      let finalText = '';
+
+      recognition.onstart = () => {
+        isListening = true;
+        micBtn.classList.add('listening');
+        updateStatus('listening');
+      };
+      recognition.onresult = (e) => {
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) finalText += t;
+          else interim += t;
+        }
+        textInput.value = (finalText + interim).trim();
+      };
+      recognition.onerror = (e) => {
+        isListening = false;
+        micBtn.classList.remove('listening');
+        updateStatus('idle');
+        if (e.error === 'not-allowed') showToast('마이크 권한을 허용해 주세요');
+      };
+      recognition.onend = () => {
+        isListening = false;
+        micBtn.classList.remove('listening');
+        const spoken = (finalText || textInput.value).trim();
+        updateStatus('idle');
+        if (spoken) handleUserMessage(spoken);
+      };
+      try {
+        recognition.start();
+      } catch (err) {
+        isListening = false;
+        micBtn.classList.remove('listening');
+      }
+    }
+
+    function stopListening() {
+      if (recognition) {
+        try { recognition.stop(); } catch (_) {}
+      }
+      isListening = false;
+      micBtn.classList.remove('listening');
+      updateStatus('idle');
+    }
+
+    // Event bindings
+    document.getElementById('startBtn').addEventListener('click', () => {
+      welcomeScreen.classList.add('hidden');
+      loadVoices();
+      flashHappy(1100);
+      renderNadiaPack(SCENARIOS.greet, lang, true, true);
+    });
+
+    micBtn.addEventListener('click', () => {
+      if (isListening) stopListening();
+      else startListening();
+    });
+
+    document.getElementById('sendBtn').addEventListener('click', () => handleUserMessage(textInput.value));
+    textInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') handleUserMessage(textInput.value);
+    });
+
+    document.getElementById('replayBtn').addEventListener('click', () => {
+      if (lastPack && lastPack[lastSpokenLang]) {
+        speakText(lastPack[lastSpokenLang], lastSpokenLang);
+      }
+    });
+
+    document.querySelectorAll('.lang-btn').forEach(btn => {
+      btn.addEventListener('click', () => setLanguage(btn.dataset.lang));
+    });
+
+    document.querySelectorAll('.chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const key = chip.dataset.topic;
+        if (SCENARIOS[key]) {
+          flashHappy(800);
+          renderNadiaPack(SCENARIOS[key], lang, true, true);
+        }
+      });
+    });
+
+    document.getElementById('subToggleBtn').addEventListener('click', () => {
+      showSubs = !showSubs;
+      subtitleCard.style.display = showSubs ? 'block' : 'none';
+      showToast(showSubs ? '자막 켜짐' : '자막 꺼짐');
+    });
+
+    // Transcript drawer
+    const logOverlay = document.getElementById('logOverlay');
+    const msgList = document.getElementById('msgList');
+    document.getElementById('logBtn').addEventListener('click', () => {
+      msgList.innerHTML = '';
+      if (!history.length) {
+        msgList.innerHTML = '<div style="color:#b7c8e6;font-size:13.5px;text-align:center;padding:24px 0;">아직 나눈 대화가 없어요.</div>';
+      } else {
+        for (const m of history) {
+          const div = document.createElement('div');
+          div.className = `msg ${m.role}`;
+          div.innerHTML = `<div class="msg-meta">${m.role === 'user' ? '나' : 'NADIA'} · ${LANG_META[m.lang].short}</div><div>${m.text}</div>${m.sub ? `<div style="color:#b7c8e6;font-size:12px;margin-top:4px;">${m.sub}</div>` : ''}`;
+          if (m.role === 'nadia') {
+            div.onclick = () => {
+              logOverlay.classList.remove('open');
+              speakText(m.text, m.lang);
+            };
+          }
+          msgList.appendChild(div);
+        }
+      }
+      logOverlay.classList.add('open');
+    });
+    document.getElementById('closeLog').addEventListener('click', () => logOverlay.classList.remove('open'));
+    logOverlay.addEventListener('click', (e) => { if (e.target === logOverlay) logOverlay.classList.remove('open'); });
+
+    // Settings drawer
+    const settingsOverlay = document.getElementById('settingsOverlay');
+    document.getElementById('settingsBtn').addEventListener('click', () => {
+      document.getElementById('styleSelect').value = styleMode;
+      document.getElementById('rateSelect').value = String(rate);
+      document.getElementById('apiKeyInput').value = apiKey;
+      document.getElementById('modelSelect').value = model;
+      populateVoiceSelect();
+      settingsOverlay.classList.add('open');
+    });
+    document.getElementById('closeSettings').addEventListener('click', () => settingsOverlay.classList.remove('open'));
+    settingsOverlay.addEventListener('click', (e) => { if (e.target === settingsOverlay) settingsOverlay.classList.remove('open'); });
+
+    document.getElementById('saveSettingsBtn').addEventListener('click', () => {
+      const nextStyle = document.getElementById('styleSelect').value;
+      applyStyle(nextStyle);
+      rate = parseFloat(document.getElementById('rateSelect').value);
+      apiKey = document.getElementById('apiKeyInput').value.trim();
+      model = document.getElementById('modelSelect').value;
+      const pickedVoice = document.getElementById('voiceSelect').value;
+      if (pickedVoice) preferredVoices[lang] = pickedVoice;
+      else delete preferredVoices[lang];
+
+      localStorage.setItem('nadia_style', styleMode);
+      localStorage.setItem('nadia_rate', String(rate));
+      localStorage.setItem('nadia_gemini_key', apiKey);
+      localStorage.setItem('nadia_gemini_model', model);
+      localStorage.setItem('nadia_voices', JSON.stringify(preferredVoices));
+      updateModeBadge();
+      settingsOverlay.classList.remove('open');
+      showToast(apiKey ? '저장 완료 · 실시간 자유 AI 모드 켜짐!' : '설정 저장 완료');
+    });
+
+    // Init
+    applyStyle(styleMode);
+    setLanguage(lang);
+    updateModeBadge();
+    scheduleBlink();
+  </script>
+</body>
+</html>
