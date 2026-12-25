@@ -966,8 +966,9 @@
     if (legacyKey && !apiKeys.gemini) apiKeys.gemini = legacyKey;
     const PROVIDER_MODELS = {
       gemini: [
-        { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash (똑똑함 · 추천)' },
-        { id: 'gemini-2.0-flash', name: 'gemini-2.0-flash (빠름)' }
+        { id: 'gemini-3.5-flash-lite', name: 'gemini-3.5-flash-lite (무료 · 가장 빠름 · 추천)' },
+        { id: 'gemini-3.6-flash', name: 'gemini-3.6-flash (무료 · 균형형)' },
+        { id: 'gemini-3.8-flash', name: 'gemini-3.8-flash (무료 · 최고 지능)' }
       ],
       openai: [
         { id: 'gpt-4o-mini', name: 'gpt-4o-mini (저렴·빠름 · 추천)' },
@@ -979,7 +980,13 @@
       ]
     };
     const PROVIDER_LABELS = { gemini: 'Gemini', openai: 'ChatGPT', claude: 'Claude' };
-    let model = localStorage.getItem('nadia_model') || PROVIDER_MODELS[provider][0].id;
+    let savedModel = localStorage.getItem('nadia_model') || '';
+    // Automatically migrate retired/deprecated Gemini 2.x model names (2026)
+    if (provider === 'gemini' && (!savedModel || /^gemini-2\./.test(savedModel))) {
+      savedModel = 'gemini-3.5-flash-lite';
+      localStorage.setItem('nadia_model', savedModel);
+    }
+    let model = savedModel || PROVIDER_MODELS[provider][0].id;
     let preferredVoices = JSON.parse(localStorage.getItem('nadia_voices') || '{}');
 
     function currentApiKey() {
