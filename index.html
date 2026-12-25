@@ -1082,7 +1082,8 @@
     let voiceMode = localStorage.getItem('nadia_voice_mode') || 'gemini-tts';
     let geminiVoice = localStorage.getItem('nadia_gemini_voice') || 'Kore';
     let liveModel = localStorage.getItem('nadia_live_model') || 'gemini-live-1';
-    let simliRelayUrl = localStorage.getItem('nadia_simli_relay') || '';
+    const DEFAULT_SIMLI_RELAY = 'https://lively-lab-57ab.myhoon76.workers.dev';
+    let simliRelayUrl = localStorage.getItem('nadia_simli_relay') || DEFAULT_SIMLI_RELAY;
     let simliKey = localStorage.getItem('nadia_simli_key') || '';
     let simliFaceId = localStorage.getItem('nadia_simli_face') || '14c60d62-6ebf-424d-b626-1f4f91c33b04';
     let simliWs = null;
@@ -2225,7 +2226,7 @@ The user currently selected ${LANG_META[lang].label} for practice, so reply natu
       applyStyle(document.getElementById('styleSelect').value);
       applyMotion(document.getElementById('motionSelect').value);
       rate = parseFloat(document.getElementById('rateSelect').value);
-      simliRelayUrl = document.getElementById('simliRelayInput').value.trim().replace(/\/+$/, '');
+      simliRelayUrl = document.getElementById('simliRelayInput').value.trim().replace(/\/+$/, '') || DEFAULT_SIMLI_RELAY;
       simliKey = document.getElementById('simliKeyInput').value.trim();
       simliFaceId = document.getElementById('simliFaceInput').value.trim() || '14c60d62-6ebf-424d-b626-1f4f91c33b04';
       liveModel = document.getElementById('liveModelSelect').value;
