@@ -221,6 +221,26 @@
       border-color: rgba(56, 189, 248, 0.45);
     }
 
+    .simli-meter {
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(11, 18, 32, 0.58);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: #c7d7f0;
+    }
+
+    .simli-meter.warn {
+      color: #fcd34d;
+      border-color: rgba(251, 191, 36, 0.45);
+    }
+
+    .simli-meter.limit {
+      color: #fda4af;
+      border-color: rgba(251, 113, 133, 0.55);
+    }
+
     /* CHAT PANE (clean separated conversation space) */
     .chat-pane {
       flex: 1 1 54%;
@@ -684,7 +704,10 @@
 
       <div class="video-bottom">
         <div class="name-tag">NADIA · 4개국어 튜터</div>
-        <div class="mode-pill" id="modePill">무료 내장 대화</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div class="simli-meter" id="simliMeter" title="매월 1일 자동 초기화 (50분 무료 기준)">Simli 0:00 / 50분</div>
+          <div class="mode-pill" id="modePill">무료 내장 대화</div>
+        </div>
       </div>
     </section>
 
@@ -776,6 +799,7 @@
 
       <div style="display:flex;gap:8px;margin-bottom:10px;">
         <button class="close-btn" id="testSimliBtn" type="button" style="flex:1;padding:9px;">🎥 Simli 연결 테스트</button>
+        <button class="close-btn" id="resetSimliMeterBtn" type="button" style="padding:9px;">시간 초기화</button>
       </div>
       <div id="simliTestResult" style="font-size:12px;line-height:1.4;color:#9eb3d1;margin-bottom:12px;min-height:16px;"></div>
 
@@ -1089,6 +1113,8 @@
     let simliWs = null;
     let simliPc = null;
     let simliReady = false;
+    let simliTimer = null;
+    const SIMLI_MONTHLY_LIMIT_MIN = 50;
     let preferredVoices = JSON.parse(localStorage.getItem('nadia_voices') || '{}');
     let currentAudio = null;
     // Gemini Live WebSocket state
@@ -1135,6 +1161,7 @@
     const statusDot = document.getElementById('statusDot');
     const statusText = document.getElementById('statusText');
     const modePill = document.getElementById('modePill');
+    const simliMeter = document.getElementById('simliMeter');
     const messagesEl = document.getElementById('messages');
     const textInput = document.getElementById('textInput');
     const micBtn = document.getElementById('micBtn');
@@ -1790,8 +1817,58 @@ Return STRICT JSON ONLY with keys:
       }
     }
 
+    // --- Simli Monthly Usage Meter (auto-resets every 1st of month) ---
+    function currentMonthKey() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+
+    function readSimliUsage() {
+      const mk = currentMonthKey();
+      try {
+        const saved = JSON.parse(localStorage.getItem('nadia_simli_usage') || '{}');
+        if (saved.month === mk && Number.isFinite(saved.seconds)) return saved;
+      } catch (_) {}
+      const fresh = { month: mk, seconds: 0 };
+      localStorage.setItem('nadia_simli_usage', JSON.stringify(fresh));
+      return fresh;
+    }
+
+    function formatMMSS(totalSec) {
+      const s = Math.max(0, Math.floor(totalSec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, '0')}`;
+    }
+
+    function renderSimliMeter() {
+      if (!simliMeter) return;
+      const u = readSimliUsage();
+      const mins = u.seconds / 60;
+      simliMeter.textContent = `Simli ${formatMMSS(u.seconds)} / ${SIMLI_MONTHLY_LIMIT_MIN}분`;
+      simliMeter.classList.toggle('warn', mins >= 40 && mins < 48);
+      simliMeter.classList.toggle('limit', mins >= 48);
+    }
+
+    function startSimliMeter() {
+      stopSimliMeter();
+      renderSimliMeter();
+      simliTimer = setInterval(() => {
+        if (!simliReady) return;
+        const u = readSimliUsage();
+        u.seconds += 1;
+        localStorage.setItem('nadia_simli_usage', JSON.stringify(u));
+        renderSimliMeter();
+      }, 1000);
+    }
+
+    function stopSimliMeter() {
+      if (simliTimer) { clearInterval(simliTimer); simliTimer = null; }
+    }
+
     function stopSimli() {
       simliReady = false;
+      stopSimliMeter();
       simliVideo.classList.remove('active');
       simliVideo.srcObject = null;
       simliAudio.srcObject = null;
@@ -1888,6 +1965,7 @@ Return STRICT JSON ONLY with keys:
             const raw = typeof ev.data === 'string' ? ev.data : '';
             if (raw === 'START') {
               simliReady = true;
+              startSimliMeter();
               clearTimeout(timeout);
               showToast('Simli 실시간 영상 아바타 연결됨! 🎥');
               resolve();
@@ -2186,6 +2264,13 @@ The user currently selected ${LANG_META[lang].label} for practice, so reply natu
       updateModeUI();
     });
 
+    document.getElementById('resetSimliMeterBtn').addEventListener('click', () => {
+      localStorage.setItem('nadia_simli_usage', JSON.stringify({ month: currentMonthKey(), seconds: 0 }));
+      renderSimliMeter();
+      document.getElementById('simliTestResult').style.color = '#9eb3d1';
+      document.getElementById('simliTestResult').textContent = '이번 달 Simli 사용 시간을 0:00으로 초기화했어요.';
+    });
+
     document.getElementById('testSimliBtn').addEventListener('click', async () => {
       const relay = document.getElementById('simliRelayInput').value.trim().replace(/\/+$/, '');
       const k = document.getElementById('simliKeyInput').value.trim();
@@ -2263,6 +2348,7 @@ The user currently selected ${LANG_META[lang].label} for practice, so reply natu
     document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
     textInput.placeholder = LANG_META[lang].placeholder;
     updateModeUI();
+    renderSimliMeter();
   </script>
 </body>
 </html>
