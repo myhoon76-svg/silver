@@ -469,6 +469,27 @@
 
     .stop-btn.show { display: inline-flex; }
 
+    .live-btn {
+      height: 46px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 0;
+      background: #059669;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .live-btn.active {
+      background: #dc2626;
+    }
+
     /* First-load start overlay */
     .welcome {
       position: fixed;
@@ -677,6 +698,7 @@
           <input id="textInput" type="text" placeholder="말하거나 입력해 보세요…" autocomplete="off" />
           <button class="send-btn" id="sendBtn" aria-label="전송">➤</button>
         </div>
+        <button class="live-btn" id="liveBtn" title="Gemini Live 실시간 양방향 전화">📞 실시간 통화</button>
         <button class="stop-btn" id="stopBtn" title="말하기 멈추기">■</button>
         <button class="mic-btn" id="micBtn" aria-label="마이크로 말하기">🎤</button>
       </div>
@@ -730,7 +752,16 @@
       </div>
 
       <div class="field">
-        <label for="voiceModeSelect">목소리 엔진</label>
+        <label for="liveModelSelect">Gemini Live 실시간 통화 모델</label>
+        <select id="liveModelSelect">
+          <option value="gemini-live-1" selected>gemini-live-1 (공식 기본 · 추천)</option>
+          <option value="gemini-3.8-live">gemini-3.8-live (최신 Live)</option>
+        </select>
+        <div class="hint">채팅창 아래 초록색 <b>📞 실시간 통화</b> 버튼을 누르면 마이크를 계속 안 눌러도 일반 전화처럼 동시 쌍방향 대화(끼어들기 포함)가 됩니다!</div>
+      </div>
+
+      <div class="field">
+        <label for="voiceModeSelect">일반 모드 목소리 엔진</label>
         <select id="voiceModeSelect">
           <option value="gemini-tts" selected>Gemini AI 자연 음성 (무료 · 강추!)</option>
           <option value="browser">기기 기본 음성 (빠름 · 기계음)</option>
@@ -1008,8 +1039,22 @@
     let model = savedModel || PROVIDER_MODELS[provider][0].id;
     let voiceMode = localStorage.getItem('nadia_voice_mode') || 'gemini-tts';
     let geminiVoice = localStorage.getItem('nadia_gemini_voice') || 'Kore';
+    let liveModel = localStorage.getItem('nadia_live_model') || 'gemini-live-1';
     let preferredVoices = JSON.parse(localStorage.getItem('nadia_voices') || '{}');
     let currentAudio = null;
+    // Gemini Live WebSocket state
+    let liveWs = null;
+    let liveActive = false;
+    let liveMicStream = null;
+    let liveInCtx = null;
+    let liveOutCtx = null;
+    let liveProcessor = null;
+    let liveNextTime = 0;
+    let liveSources = [];
+    let liveOutBuf = '';
+    let liveInBuf = '';
+    let liveNadiaEl = null;
+    let liveUserEl = null;
 
     function currentApiKey() {
       return (apiKeys[provider] || '').trim();
@@ -1042,6 +1087,7 @@
     const messagesEl = document.getElementById('messages');
     const textInput = document.getElementById('textInput');
     const micBtn = document.getElementById('micBtn');
+    const liveBtn = document.getElementById('liveBtn');
     const stopBtn = document.getElementById('stopBtn');
     const autoToggle = document.getElementById('autoToggle');
     const toastEl = document.getElementById('toast');
@@ -1605,6 +1651,221 @@ Return STRICT JSON ONLY with keys:
       appendNadiaBubble(first, lang, started, true);
     }
 
+    // --- Gemini Live API (Real-Time Full-Duplex Phone Call) ---
+    function floatToPcm16Base64(float32) {
+      const buf = new ArrayBuffer(float32.length * 2);
+      const dv = new DataView(buf);
+      for (let i = 0; i < float32.length; i++) {
+        const s = Math.max(-1, Math.min(1, float32[i]));
+        dv.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+
+    function playLivePcm24(b64) {
+      if (!liveOutCtx) {
+        liveOutCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+      }
+      if (liveOutCtx.state === 'suspended') liveOutCtx.resume().catch(() => {});
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      const samples = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(len / 2));
+      const f32 = new Float32Array(samples.length);
+      for (let i = 0; i < samples.length; i++) f32[i] = samples[i] / 32768;
+
+      const audioBuf = liveOutCtx.createBuffer(1, f32.length, 24000);
+      audioBuf.copyToChannel(f32, 0);
+      const src = liveOutCtx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(liveOutCtx.destination);
+      const now = liveOutCtx.currentTime;
+      if (liveNextTime < now) liveNextTime = now + 0.04;
+      src.start(liveNextTime);
+      liveNextTime += audioBuf.duration;
+      liveSources.push(src);
+
+      if (!isSpeaking) {
+        isSpeaking = true;
+        setStatus('speaking');
+        startLipSync();
+      }
+      src.onended = () => {
+        liveSources = liveSources.filter(s => s !== src);
+        if (!liveSources.length && liveActive) {
+          isSpeaking = false;
+          stopLipSync();
+          setStatus('listening');
+        }
+      };
+    }
+
+    function interruptLiveAudio() {
+      for (const s of liveSources) { try { s.stop(); } catch (_) {} }
+      liveSources = [];
+      if (liveOutCtx) liveNextTime = liveOutCtx.currentTime;
+      isSpeaking = false;
+      stopLipSync();
+    }
+
+    function stopLiveCall() {
+      liveActive = false;
+      liveBtn.classList.remove('active');
+      liveBtn.textContent = '📞 실시간 통화';
+      interruptLiveAudio();
+      if (liveProcessor) { try { liveProcessor.disconnect(); } catch (_) {} liveProcessor = null; }
+      if (liveMicStream) { liveMicStream.getTracks().forEach(t => t.stop()); liveMicStream = null; }
+      if (liveInCtx) { try { liveInCtx.close(); } catch (_) {} liveInCtx = null; }
+      if (liveWs) {
+        try { liveWs.close(1000, 'user ended'); } catch (_) {}
+        liveWs = null;
+      }
+      liveNadiaEl = null; liveUserEl = null; liveOutBuf = ''; liveInBuf = '';
+      setStatus('idle');
+    }
+
+    function appendLiveSimpleBubble(role, text) {
+      const div = document.createElement('div');
+      div.className = `bubble ${role}`;
+      div.innerHTML = `<div class="bubble-meta"><span>${role === 'user' ? '나 · LIVE' : 'NADIA · LIVE'}</span></div><div class="live-txt"></div>`;
+      div.querySelector('.live-txt').textContent = text;
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      return div;
+    }
+
+    async function startLiveCall() {
+      const gKey = (apiKeys.gemini || '').trim();
+      if (!gKey) {
+        showToast('설정(⚙️)에서 먼저 Gemini API 키를 저장해 주세요!');
+        document.getElementById('settingsBtn').click();
+        return;
+      }
+      stopAllAudio();
+      liveActive = true;
+      liveBtn.classList.add('active');
+      liveBtn.textContent = '📴 통화 종료';
+      setStatus('thinking');
+
+      try {
+        liveMicStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch (err) {
+        showToast('마이크 권한을 허용해 주세요 (크롬 권장)');
+        stopLiveCall();
+        return;
+      }
+
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(gKey)}`;
+      liveWs = new WebSocket(wsUrl);
+
+      liveWs.onopen = () => {
+        const setup = {
+          setup: {
+            model: `models/${liveModel}`,
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: geminiVoice || 'Kore' } }
+              }
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            systemInstruction: {
+              parts: [{
+                text: `You are Nadia, a warm, natural, bright female multilingual language tutor on a live phone call.
+You speak English, Korean, Japanese, and Chinese fluently.
+The user currently selected ${LANG_META[lang].label} for practice, so reply naturally in ${LANG_META[lang].label} (brief 1-2 conversational sentences) and switch languages seamlessly whenever they ask or speak another language. Be encouraging, human-like, and never robotic.`
+              }]
+            }
+          }
+        };
+        liveWs.send(JSON.stringify(setup));
+      };
+
+      liveWs.onmessage = async (ev) => {
+        let raw = ev.data;
+        if (raw instanceof Blob) raw = await raw.text();
+        let msg;
+        try { msg = JSON.parse(raw); } catch (_) { return; }
+
+        if (msg.setupComplete) {
+          setStatus('listening');
+          showToast('실시간 통화 연결됨! 편하게 말하세요 🎙️');
+          // Send immediate greeting trigger so session starts naturally
+          liveWs.send(JSON.stringify({
+            realtimeInput: { text: `Hi Nadia! Please greet me warmly in one short sentence in ${LANG_META[lang].label}.` }
+          }));
+          // Stream mic PCM16 16kHz
+          liveInCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+          const src = liveInCtx.createMediaStreamSource(liveMicStream);
+          liveProcessor = liveInCtx.createScriptProcessor(4096, 1, 1);
+          liveProcessor.onaudioprocess = (e) => {
+            if (!liveActive || !liveWs || liveWs.readyState !== 1) return;
+            const ch = e.inputBuffer.getChannelData(0);
+            const b64 = floatToPcm16Base64(ch);
+            liveWs.send(JSON.stringify({
+              realtimeInput: {
+                audio: { data: b64, mimeType: 'audio/pcm;rate=16000' }
+              }
+            }));
+          };
+          src.connect(liveProcessor);
+          liveProcessor.connect(liveInCtx.destination);
+          return;
+        }
+
+        const sc = msg.serverContent;
+        if (!sc) return;
+
+        if (sc.interrupted) {
+          interruptLiveAudio();
+        }
+        if (sc.inputTranscription?.text) {
+          liveInBuf += sc.inputTranscription.text;
+          if (!liveUserEl) liveUserEl = appendLiveSimpleBubble('user', liveInBuf);
+          else liveUserEl.querySelector('.live-txt').textContent = liveInBuf;
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
+        if (sc.outputTranscription?.text) {
+          liveOutBuf += sc.outputTranscription.text;
+          if (!liveNadiaEl) liveNadiaEl = appendLiveSimpleBubble('nadia', liveOutBuf);
+          else liveNadiaEl.querySelector('.live-txt').textContent = liveOutBuf;
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
+        const parts = sc.modelTurn?.parts || [];
+        for (const p of parts) {
+          if (p.inlineData?.data && String(p.inlineData.mimeType || '').includes('audio')) {
+            playLivePcm24(p.inlineData.data);
+          }
+        }
+        if (sc.turnComplete) {
+          liveInBuf = ''; liveOutBuf = ''; liveUserEl = null; liveNadiaEl = null;
+        }
+      };
+
+      liveWs.onerror = () => {
+        showToast('실시간 통화 연결 오류 — API 키나 모델을 확인해 주세요');
+      };
+      liveWs.onclose = (ev) => {
+        if (liveActive) {
+          if (ev.code === 1008) showToast('실시간 통화 종료(권한/비활성 초과) — 모델 변경을 확인해 보세요');
+          else showToast(`통화가 종료됐어요 (${ev.code})`);
+          stopLiveCall();
+        }
+      };
+    }
+
+    liveBtn.addEventListener('click', () => {
+      if (liveActive) stopLiveCall();
+      else startLiveCall();
+    });
+
     // Bindings
     document.getElementById('startBtn').addEventListener('click', () => {
       started = true;
@@ -1716,6 +1977,7 @@ Return STRICT JSON ONLY with keys:
       document.getElementById('styleSelect').value = styleMode;
       document.getElementById('motionSelect').value = motionMode;
       document.getElementById('rateSelect').value = String(rate);
+      document.getElementById('liveModelSelect').value = liveModel;
       document.getElementById('voiceModeSelect').value = voiceMode;
       document.getElementById('geminiVoiceSelect').value = geminiVoice;
       providerSelect.value = provider;
@@ -1730,6 +1992,7 @@ Return STRICT JSON ONLY with keys:
       applyStyle(document.getElementById('styleSelect').value);
       applyMotion(document.getElementById('motionSelect').value);
       rate = parseFloat(document.getElementById('rateSelect').value);
+      liveModel = document.getElementById('liveModelSelect').value;
       voiceMode = document.getElementById('voiceModeSelect').value;
       geminiVoice = document.getElementById('geminiVoiceSelect').value;
       provider = providerSelect.value;
@@ -1742,6 +2005,7 @@ Return STRICT JSON ONLY with keys:
       localStorage.setItem('nadia_style', styleMode);
       localStorage.setItem('nadia_motion', motionMode);
       localStorage.setItem('nadia_rate', String(rate));
+      localStorage.setItem('nadia_live_model', liveModel);
       localStorage.setItem('nadia_voice_mode', voiceMode);
       localStorage.setItem('nadia_gemini_voice', geminiVoice);
       localStorage.setItem('nadia_provider', provider);
@@ -1750,7 +2014,7 @@ Return STRICT JSON ONLY with keys:
       localStorage.setItem('nadia_voices', JSON.stringify(preferredVoices));
       updateModeUI();
       settingsOverlay.classList.remove('open');
-      showToast(currentApiKey() ? `${PROVIDER_LABELS[provider]} AI + 자연 음성 저장 완료!` : '설정 저장 완료');
+      showToast(currentApiKey() ? `${PROVIDER_LABELS[provider]} AI + 실시간 통화 준비 완료!` : '설정 저장 완료');
     });
 
     // Init
